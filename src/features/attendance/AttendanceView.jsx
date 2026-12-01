@@ -242,9 +242,9 @@ export default function AttendanceView() {
   const [savingShiftSettings, setSavingShiftSettings] = useState(false);
   const [shiftFeedback, setShiftFeedback] = useState(null);
 
-  // Muster Roll Period State
-  const [selectedMonth, setSelectedMonth] = useState(11); // November
-  const [selectedYear, setSelectedYear] = useState(2026);
+  // Muster Roll Period State (defaults to current month & year)
+  const [selectedMonth, setSelectedMonth] = useState(() => Number(getIndiaDateString().slice(5, 7)) || 12);
+  const [selectedYear, setSelectedYear] = useState(() => Number(getIndiaDateString().slice(0, 4)) || 2026);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState(() => {
     return currentUser?.role === 'employee' && currentUser?.employee_id
       ? String(currentUser.employee_id)
@@ -517,11 +517,26 @@ export default function AttendanceView() {
     return Array.from({ length: totalDaysInMonth }, (_, i) => i + 1);
   }, [totalDaysInMonth]);
 
-  // Compute Muster Roll data for active employees
+  // Compute Muster Roll data for active employees (with self-fallback for Employee role)
   const musterRollData = useMemo(() => {
-    const list = employees.filter((emp) => {
+    const sourceEmployees = (employees && employees.length > 0 && currentUser?.role !== 'employee')
+      ? employees
+      : (currentUser?.employee_id
+        ? [{
+            id: currentUser.employee_id,
+            first_name: currentUser.first_name || currentUser.name || 'Employee',
+            last_name: currentUser.last_name || '',
+            employee_code: currentUser.employee_code || '',
+            designation: currentUser.designation || 'Employee',
+            branch_name: currentUser.branch_name || '',
+            role: currentUser.role || 'employee',
+            status: 'active',
+          }]
+        : []);
+
+    const list = sourceEmployees.filter((emp) => {
       if (emp.status === 'resigned' || emp.status === 'terminated') return false;
-      if (isBranchScoped) {
+      if (isBranchScoped && currentUser?.role !== 'employee') {
         return (
           emp.branch_name === activeBranch ||
           (activeBranch.includes('Prayagraj') && emp.branch_name?.includes('Prayagraj')) ||
@@ -633,7 +648,7 @@ export default function AttendanceView() {
         payableDays,
       };
     });
-  }, [employees, attendance, leaveRequests, isBranchScoped, activeBranch, selectedYear, selectedMonth, totalDaysInMonth, shiftSettings]);
+  }, [employees, currentUser, attendance, leaveRequests, isBranchScoped, activeBranch, selectedYear, selectedMonth, totalDaysInMonth, shiftSettings]);
 
   const monthNames = [
     'January', 'February', 'March', 'April', 'May', 'June',
@@ -784,6 +799,160 @@ export default function AttendanceView() {
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+  };
+
+  // Printable / Save-as-PDF Monthly Attendance Report
+  const handleExportMusterRollPdf = () => {
+    const monthName = monthNames[selectedMonth - 1] || `Month-${selectedMonth}`;
+    const isSingleEmployee = selectedEmployeeId !== 'all';
+    const targetRows = isSingleEmployee ? displayedMusterRollData : musterRollData;
+    const singleRow = isSingleEmployee ? targetRows[0] : null;
+    const singleEmp = singleRow?.employee || null;
+
+    const escapeHtml = (val) => String(val ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+
+    const monthStr = String(selectedMonth).padStart(2, '0');
+    let bodyHtml = '';
+
+    if (isSingleEmployee && singleRow && singleEmp) {
+      const empFullName = `${singleEmp.first_name || ''} ${singleEmp.last_name || ''}`.trim() || 'Employee';
+      const dayRowsHtml = daysArray.map((d) => {
+        const dayStr = String(d).padStart(2, '0');
+        const dateKey = `${selectedYear}-${monthStr}-${dayStr}`;
+        const cell = singleRow.dailyRecords[d];
+        const attRec = attendance.find((a) => Number(a.employee_id) === Number(singleEmp.id) && a.date === dateKey);
+        const dayLabel = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(selectedYear, selectedMonth - 1, d).getDay()];
+        const statusFull = cell.status === 'P' ? 'Present'
+          : cell.status === 'L' ? 'Approved Leave'
+          : cell.status === 'HD' ? 'Half Day'
+          : cell.status === 'WO' ? 'Week Off (Sunday)'
+          : cell.status === 'A' ? 'Absent'
+          : cell.status === 'EX' ? 'Executive Exempt'
+          : '—';
+        const workedStr = attRec?.punch_out
+          ? formatWorkDuration(attRec.work_hours, attRec.punch_in, attRec.punch_out)
+          : (cell.hours ? formatWorkDuration(cell.hours) : '—');
+        const remarkStr = cell.isLate ? 'Late Arrival' : (attRec?.location || '—');
+
+        return `
+          <tr>
+            <td>${escapeHtml(dateKey)}</td>
+            <td>${escapeHtml(dayLabel)}</td>
+            <td><strong>${escapeHtml(statusFull)}</strong></td>
+            <td>${escapeHtml(attRec?.punch_in || '—')}</td>
+            <td>${escapeHtml(attRec?.punch_out || '—')}</td>
+            <td>${escapeHtml(workedStr)}</td>
+            <td>${escapeHtml(remarkStr)}</td>
+          </tr>
+        `;
+      }).join('');
+
+      bodyHtml = `
+        <div class="meta-grid">
+          <div><span>Employee:</span> <strong>${escapeHtml(empFullName)} (${escapeHtml(singleEmp.employee_code || `EMP-${singleEmp.id}`)})</strong></div>
+          <div><span>Designation:</span> <strong>${escapeHtml(singleEmp.designation || 'Staff')}</strong></div>
+          <div><span>Branch:</span> <strong>${escapeHtml(singleEmp.branch_name || 'Main Branch')}</strong></div>
+          <div><span>Period:</span> <strong>${escapeHtml(monthName)} ${selectedYear}</strong></div>
+        </div>
+        <div class="summary-grid">
+          <div class="sum-box"><div class="num">${singleRow.presentCount}</div><div class="lbl">Present</div></div>
+          <div class="sum-box"><div class="num">${singleRow.halfDayCount}</div><div class="lbl">Half Day</div></div>
+          <div class="sum-box"><div class="num">${singleRow.leaveCount}</div><div class="lbl">Leaves</div></div>
+          <div class="sum-box"><div class="num">${singleRow.absentCount}</div><div class="lbl">Absent</div></div>
+          <div class="sum-box"><div class="num">${singleRow.lateCount}</div><div class="lbl">Late Marks</div></div>
+          <div class="sum-box highlight"><div class="num">${singleRow.payableDays.toFixed(1)}</div><div class="lbl">Payable Days</div></div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th><th>Day</th><th>Status</th><th>Punch In</th><th>Punch Out</th><th>Work Hours</th><th>Remark / Location</th>
+            </tr>
+          </thead>
+          <tbody>${dayRowsHtml}</tbody>
+        </table>
+      `;
+    } else {
+      const teamRowsHtml = targetRows.map((row) => `
+        <tr>
+          <td>${escapeHtml(row.employee.employee_code || `EMP-${row.employee.id}`)}</td>
+          <td><strong>${escapeHtml(`${row.employee.first_name || ''} ${row.employee.last_name || ''}`.trim())}</strong></td>
+          <td>${escapeHtml(row.employee.branch_name || '—')}</td>
+          <td style="text-align:center">${row.presentCount}</td>
+          <td style="text-align:center">${row.leaveCount}</td>
+          <td style="text-align:center">${row.halfDayCount}</td>
+          <td style="text-align:center">${row.absentCount}</td>
+          <td style="text-align:center">${row.lateCount}</td>
+          <td style="text-align:center"><strong>${row.payableDays.toFixed(1)}</strong></td>
+        </tr>
+      `).join('');
+
+      bodyHtml = `
+        <div class="meta-grid">
+          <div><span>Report Type:</span> <strong>Consolidated Monthly Muster Roll</strong></div>
+          <div><span>Period:</span> <strong>${escapeHtml(monthName)} ${selectedYear} (${totalDaysInMonth} Days)</strong></div>
+          <div><span>Branch Scope:</span> <strong>${escapeHtml(isBranchScoped ? activeBranch : 'All Branches')}</strong></div>
+          <div><span>Total Staff:</span> <strong>${targetRows.length}</strong></div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Code</th><th>Employee Name</th><th>Branch</th><th style="text-align:center">Present</th><th style="text-align:center">Leaves</th><th style="text-align:center">Half Day</th><th style="text-align:center">Absent</th><th style="text-align:center">Late</th><th style="text-align:center">Payable Days</th>
+            </tr>
+          </thead>
+          <tbody>${teamRowsHtml}</tbody>
+        </table>
+      `;
+    }
+
+    const printWindow = window.open('', '_blank', 'width=960,height=720');
+    if (!printWindow) return;
+
+    printWindow.document.write(`
+      <!doctype html>
+      <html>
+        <head>
+          <title>Pinweb HRMS - Attendance Report (${escapeHtml(monthName)} ${selectedYear})</title>
+          <style>
+            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; margin: 28px; font-size: 12px; }
+            .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #0d9488; padding-bottom: 12px; margin-bottom: 16px; }
+            .brand { font-size: 18px; font-weight: 800; color: #0f766e; }
+            .sub { font-size: 11px; color: #64748b; }
+            .meta-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 20px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; margin-bottom: 14px; }
+            .meta-grid span { color: #64748b; }
+            .summary-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 16px; }
+            .sum-box { border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px; text-align: center; background: #fff; }
+            .sum-box.highlight { background: #f0fdfa; border-color: #99f6e4; }
+            .sum-box .num { font-size: 16px; font-weight: 800; color: #0f172a; }
+            .sum-box .lbl { font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 600; margin-top: 2px; }
+            table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+            th, td { border: 1px solid #e2e8f0; padding: 6px 8px; text-align: left; font-size: 11px; }
+            th { background: #f1f5f9; color: #334155; text-transform: uppercase; font-size: 10px; }
+            tr:nth-child(even) td { background: #fafafa; }
+            .footer { margin-top: 18px; font-size: 10px; color: #64748b; text-align: right; }
+            @media print { body { margin: 12px; } }
+          </style>
+        </head>
+        <body>
+          <div class="header">
+            <div>
+              <div class="brand">Pinweb HRMS — Attendance Report</div>
+              <div class="sub">${escapeHtml(monthName)} ${selectedYear}</div>
+            </div>
+            <div class="sub">Generated on ${escapeHtml(new Date().toLocaleString())}</div>
+          </div>
+          ${bodyHtml}
+          <div class="footer">System-generated attendance record from Pinweb HRMS</div>
+        </body>
+      </html>
+    `);
+    printWindow.document.close();
+    printWindow.focus();
+    setTimeout(() => {
+      printWindow.print();
+    }, 250);
   };
 
   return (
@@ -1377,17 +1546,28 @@ export default function AttendanceView() {
               </span>
             </div>
 
-            <Button
-              variant="primary"
-              size="sm"
-              icon={Download}
-              onClick={handleExportMusterRoll}
-              className="shadow-sm shrink-0"
-            >
-              {selectedEmployeeId === 'all'
-                ? '📥 Download Muster Roll (Excel/CSV)'
-                : `📥 Download ${selectedEmployeeObj?.first_name || 'Staff'} Report (Excel/CSV)`}
-            </Button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={FileSpreadsheet}
+                onClick={handleExportMusterRollPdf}
+                className="shadow-sm shrink-0"
+              >
+                📄 Download PDF
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                icon={Download}
+                onClick={handleExportMusterRoll}
+                className="shadow-sm shrink-0"
+              >
+                {selectedEmployeeId === 'all'
+                  ? '📥 Download Muster Roll (Excel/CSV)'
+                  : `📥 Download ${selectedEmployeeObj?.first_name || 'Staff'} Report (Excel/CSV)`}
+              </Button>
+            </div>
           </div>
 
           {/* Quick Metrics */}
@@ -1456,7 +1636,7 @@ export default function AttendanceView() {
           <Card
             title={selectedEmployeeId === 'all'
               ? `Muster Roll Ledger — ${monthNames[selectedMonth - 1] || selectedMonth} ${selectedYear}`
-              : `Employee Attendance Matrix — ${selectedEmployeeObj?.first_name} ${selectedEmployeeObj?.last_name} (${monthNames[selectedMonth - 1] || selectedMonth} ${selectedYear})`}
+              : `Employee Attendance Matrix — ${`${selectedEmployeeObj?.first_name || currentUser?.first_name || currentUser?.name || 'Employee'} ${selectedEmployeeObj?.last_name || currentUser?.last_name || ''}`.trim()} (${monthNames[selectedMonth - 1] || selectedMonth} ${selectedYear})`}
             subtitle={selectedEmployeeId === 'all'
               ? "P = Present · HD = Half Day (<4.5 hrs) · L = Approved Leave · WO = Week Off (Sunday) · EX = Executive Exempt · A = Absent"
               : `${selectedEmployeeObj?.employee_code || ''} · ${selectedEmployeeObj?.designation || ''} · ${selectedEmployeeObj?.branch_name || ''} · 1 to ${totalDaysInMonth} Day Attendance Grid`}
