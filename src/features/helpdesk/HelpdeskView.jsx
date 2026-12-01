@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { AlertTriangle, CheckCircle2, Clock, LifeBuoy, MessageSquare, Plus, RefreshCw, Send } from 'lucide-react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { AlertTriangle, CheckCircle2, Clock, LifeBuoy, MessageSquare, Plus, RefreshCw, Search, Send } from 'lucide-react';
 import Button from '../../components/common/Button';
 import Card from '../../components/common/Card';
 import Badge from '../../components/common/Badge';
 import Modal from '../../components/common/Modal';
+import Pagination from '../../components/common/Pagination';
 import { useAuth } from '../../context/AuthContext';
 import { useHRMS } from '../../context/HRMSContext';
 
@@ -68,6 +69,26 @@ export default function HelpdeskView() {
   const [feedback, setFeedback] = useState(null);
   const [busy, setBusy] = useState('');
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [ticketSearch, setTicketSearch] = useState('');
+  const [ticketStatusFilter, setTicketStatusFilter] = useState('all');
+  const [ticketPage, setTicketPage] = useState(1);
+  const [ticketPageSize, setTicketPageSize] = useState(10);
+
+  const filteredTickets = useMemo(() => {
+    const q = ticketSearch.trim().toLowerCase();
+    return tickets.filter((t) => {
+      if (ticketStatusFilter !== 'all' && t.status !== ticketStatusFilter) return false;
+      if (!q) return true;
+      return `${t.ticket_code || ''} ${t.title || ''} ${t.category || ''} ${t.created_by || ''}`.toLowerCase().includes(q);
+    });
+  }, [tickets, ticketSearch, ticketStatusFilter]);
+
+  useEffect(() => { setTicketPage(1); }, [ticketSearch, ticketStatusFilter, ticketPageSize]);
+
+  const paginatedTickets = useMemo(() => {
+    const start = (ticketPage - 1) * ticketPageSize;
+    return filteredTickets.slice(start, start + ticketPageSize);
+  }, [filteredTickets, ticketPage, ticketPageSize]);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [detailsError, setDetailsError] = useState('');
   const [selectedTicket, setSelectedTicket] = useState(null);
@@ -268,22 +289,52 @@ export default function HelpdeskView() {
             No support tickets are available in your authorized view.
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[980px] text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-semibold uppercase text-slate-500">
-                <tr>
-                  <th className="px-5 py-3">Ticket &amp; subject</th>
-                  <th className="px-4 py-3">Category</th>
-                  <th className="px-4 py-3">Priority</th>
-                  <th className="px-4 py-3">Raised by</th>
-                  <th className="px-4 py-3">Assigned queue</th>
-                  <th className="px-4 py-3">SLA</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Conversation</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-slate-700">
-                {tickets.map((ticket) => (
+          <>
+            <div className="p-4 border-b border-slate-200 bg-slate-50/50 flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[200px] max-w-xs">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={ticketSearch}
+                  onChange={(e) => setTicketSearch(e.target.value)}
+                  placeholder="Search ticket, subject, creator..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                />
+              </div>
+              <select
+                value={ticketStatusFilter}
+                onChange={(e) => setTicketStatusFilter(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500"
+              >
+                <option value="all">All Statuses</option>
+                <option value="Open">Open</option>
+                <option value="In Progress">In Progress</option>
+                <option value="Resolved">Resolved</option>
+                <option value="Closed">Closed</option>
+              </select>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[980px] text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-semibold uppercase text-slate-500">
+                  <tr>
+                    <th className="px-5 py-3">Ticket &amp; subject</th>
+                    <th className="px-4 py-3">Category</th>
+                    <th className="px-4 py-3">Priority</th>
+                    <th className="px-4 py-3">Raised by</th>
+                    <th className="px-4 py-3">Assigned queue</th>
+                    <th className="px-4 py-3">SLA</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3">Conversation</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-slate-700">
+                  {paginatedTickets.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="px-5 py-8 text-center text-slate-500">
+                        No tickets match your current search or filter.
+                      </td>
+                    </tr>
+                  ) : paginatedTickets.map((ticket) => (
                   <tr key={ticket.id} className="hover:bg-slate-50">
                     <td className="px-5 py-3">
                       <span className="mr-1.5 font-mono font-semibold text-teal-600">{ticket.ticket_code}</span>
@@ -318,6 +369,15 @@ export default function HelpdeskView() {
               </tbody>
             </table>
           </div>
+          <Pagination
+            currentPage={ticketPage}
+            totalItems={filteredTickets.length}
+            pageSize={ticketPageSize}
+            onPageChange={setTicketPage}
+            onPageSizeChange={setTicketPageSize}
+            itemLabel="tickets"
+          />
+        </>
         )}
       </Card>
 

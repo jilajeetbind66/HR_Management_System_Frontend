@@ -58,16 +58,58 @@ export default function LeavesView() {
   const [reviewError, setReviewError] = useState(null);
 
   const isSickLeave = leaveType.toLowerCase().includes('sick') || leaveType.includes('(SL)');
-  const estimatedDays = useMemo(() => {
-    if (!fromDate || !toDate) return 0;
-    if (isHalfDay) return 0.5;
-    const start = new Date(fromDate);
-    const end = new Date(toDate);
-    if (end < start) return 0;
-    const diffTime = Math.abs(end - start);
-    return Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
+  const leavePreview = useMemo(() => {
+    if (!fromDate || !toDate) {
+      return { days: 0, sundaysExcluded: 0, sandwichedSundays: 0, isSundayOnly: false };
+    }
+    const [sy, sm, sd] = fromDate.split('-').map(Number);
+    const [ey, em, ed] = toDate.split('-').map(Number);
+    const start = new Date(sy, sm - 1, sd);
+    const end = new Date(ey, em - 1, ed);
+    if (end < start) {
+      return { days: 0, sundaysExcluded: 0, sandwichedSundays: 0, isSundayOnly: false };
+    }
+
+    const dates = [];
+    const curr = new Date(start);
+    while (curr <= end) {
+      dates.push({ isSunday: curr.getDay() === 0 });
+      curr.setDate(curr.getDate() + 1);
+    }
+
+    if (isHalfDay) {
+      if (fromDate !== toDate || dates[0]?.isSunday) {
+        return { days: 0, sundaysExcluded: dates[0]?.isSunday ? 1 : 0, sandwichedSundays: 0, isSundayOnly: Boolean(dates[0]?.isSunday) };
+      }
+      return { days: 0.5, sundaysExcluded: 0, sandwichedSundays: 0, isSundayOnly: false };
+    }
+
+    let days = 0;
+    let sundaysExcluded = 0;
+    let sandwichedSundays = 0;
+    for (let i = 0; i < dates.length; i++) {
+      if (!dates[i].isSunday) {
+        days++;
+      } else {
+        const isBetween = i > 0 && i < dates.length - 1;
+        if (isBetween) {
+          days++;
+          sandwichedSundays++;
+        } else {
+          sundaysExcluded++;
+        }
+      }
+    }
+
+    return {
+      days,
+      sundaysExcluded,
+      sandwichedSundays,
+      isSundayOnly: days === 0 && dates.every((d) => d.isSunday),
+    };
   }, [fromDate, toDate, isHalfDay]);
 
+  const estimatedDays = leavePreview.days;
   const isCertificateMandatory = isSickLeave && estimatedDays > 2;
 
   const myBalance = {
@@ -229,7 +271,8 @@ export default function LeavesView() {
       setIsHalfDay(false);
     } catch (err) {
       console.error("Leave apply error:", err);
-      const msg = err?.data?.message || err.message || "Failed to submit leave. Ensure Laravel server is running.";
+      const fieldError = Object.values(err?.data?.errors || {}).flat()[0];
+      const msg = fieldError || err?.data?.message || err.message || "Failed to submit leave. Ensure Laravel server is running.";
       setLeaveFormError(msg);
     } finally {
       setSubmittingLeave(false);
@@ -784,6 +827,60 @@ export default function LeavesView() {
               />
             </div>
           </div>
+
+          {fromDate && toDate && (() => {
+            const isLop = leaveType.includes('(LOP)');
+            const availableForType = leaveType.includes('(CL)')
+              ? Number(myBalance.cl_available ?? myBalance.cl ?? 0)
+              : leaveType.includes('(SL)')
+                ? Number(myBalance.sl_available ?? myBalance.sl ?? 0)
+                : leaveType.includes('(PL)')
+                  ? Number(myBalance.pl_available ?? myBalance.pl ?? 0)
+                  : leaveType.toLowerCase().includes('comp')
+                    ? Number(myBalance.comp_off_available ?? myBalance.comp_off ?? 0)
+                    : null;
+            const exceedsBalance = !isLop && availableForType !== null && leavePreview.days > availableForType;
+
+            return (
+              <div className={`rounded-xl border p-3 text-xs space-y-1 ${
+                leavePreview.isSundayOnly || exceedsBalance
+                  ? 'border-rose-200 bg-rose-50/80 text-rose-900'
+                  : 'border-teal-200 bg-teal-50/70 text-teal-950'
+              }`}>
+                {leavePreview.isSundayOnly ? (
+                  <p className="font-semibold">
+                    ⚠️ Selected date(s) fall on Sunday (Week Off). Leave cannot be applied on a Sunday only.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold">
+                      Calculated Leave: <span className="text-sm">{leavePreview.days} Day(s)</span>
+                    </span>
+                    {!isLop && availableForType !== null && (
+                      <span className={`font-semibold ${exceedsBalance ? 'text-rose-700' : 'text-teal-700'}`}>
+                        Available Balance: {formatDays(availableForType)} Day(s)
+                      </span>
+                    )}
+                  </div>
+                )}
+                {leavePreview.sandwichedSundays > 0 && (
+                  <p className="text-[11px] text-amber-800 font-medium">
+                    ℹ️ {leavePreview.sandwichedSundays} Sunday in between is counted under the Sandwich Rule.
+                  </p>
+                )}
+                {leavePreview.sundaysExcluded > 0 && !leavePreview.isSundayOnly && (
+                  <p className="text-[11px] text-teal-800">
+                    ✓ {leavePreview.sundaysExcluded} boundary Sunday excluded from leave count.
+                  </p>
+                )}
+                {exceedsBalance && (
+                  <p className="text-[11px] font-semibold text-rose-700">
+                    ⚠️ Requested days exceed your available balance. Please reduce days or select Leave Without Pay (LOP).
+                  </p>
+                )}
+              </div>
+            );
+          })()}
 
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
             <label className="flex items-center gap-2 font-semibold text-slate-700">

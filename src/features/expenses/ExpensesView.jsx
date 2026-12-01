@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
-import { Banknote, Receipt, Clock, CheckCircle2, PlusCircle, Filter } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Banknote, Receipt, Clock, CheckCircle2, PlusCircle, Filter, Search } from 'lucide-react';
 import Card from '../../components/common/Card';
 import CloudinaryUpload from '../../components/common/CloudinaryUpload';
+import Pagination from '../../components/common/Pagination';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
 
@@ -91,7 +92,13 @@ export default function ExpensesView() {
   const canSubmit = !isSuperAdmin && employeeId !== null && ['employee', 'manager'].includes(currentUser?.role);
   const [showClaimForm, setShowClaimForm] = useState(!isSuperAdmin);
   const [claimFilter, setClaimFilter] = useState('all');
+  const [claimSearch, setClaimSearch] = useState('');
+  const [claimPage, setClaimPage] = useState(1);
+  const [claimPageSize, setClaimPageSize] = useState(10);
   const [loanFilter, setLoanFilter] = useState('all');
+  const [loanSearch, setLoanSearch] = useState('');
+  const [loanPage, setLoanPage] = useState(1);
+  const [loanPageSize, setLoanPageSize] = useState(10);
 
   const pendingClaimsCount = data.claims.filter((c) => c.status === 'submitted').length;
   const approvedClaimsCount = data.claims.filter((c) => c.status === 'approved').length;
@@ -99,8 +106,29 @@ export default function ExpensesView() {
   const pendingLoansCount = data.loans.filter((l) => l.status === 'submitted').length;
   const approvedLoansCount = data.loans.filter((l) => l.status === 'approved').length;
 
-  const filteredClaims = data.claims.filter((c) => claimFilter === 'all' || c.status === claimFilter);
-  const filteredLoans = data.loans.filter((l) => loanFilter === 'all' || l.status === loanFilter);
+  const filteredClaims = useMemo(() => {
+    const q = claimSearch.trim().toLowerCase();
+    return data.claims.filter((c) => {
+      if (claimFilter !== 'all' && c.status !== claimFilter) return false;
+      if (!q) return true;
+      return `${c.employee_name || ''} ${c.category || ''} ${c.description || ''}`.toLowerCase().includes(q);
+    });
+  }, [data.claims, claimFilter, claimSearch]);
+
+  const filteredLoans = useMemo(() => {
+    const q = loanSearch.trim().toLowerCase();
+    return data.loans.filter((l) => {
+      if (loanFilter !== 'all' && l.status !== loanFilter) return false;
+      if (!q) return true;
+      return `${l.employee_name || ''} ${l.purpose || ''}`.toLowerCase().includes(q);
+    });
+  }, [data.loans, loanFilter, loanSearch]);
+
+  useEffect(() => { setClaimPage(1); }, [claimFilter, claimSearch, claimPageSize]);
+  useEffect(() => { setLoanPage(1); }, [loanFilter, loanSearch, loanPageSize]);
+
+  const paginatedClaims = filteredClaims.slice((claimPage - 1) * claimPageSize, claimPage * claimPageSize);
+  const paginatedLoans = filteredLoans.slice((loanPage - 1) * loanPageSize, loanPage * loanPageSize);
 
   const createClaim = async (event) => {
     event.preventDefault();
@@ -441,13 +469,23 @@ export default function ExpensesView() {
             )}
             {loading ? (
               <p className="py-8 text-center text-sm text-slate-500">Loading expense claims…</p>
-            ) : filteredClaims.length === 0 ? (
+            ) : paginatedClaims.length === 0 ? (
               <p className="py-8 text-center text-sm text-slate-500">
-                {claimFilter !== 'all' ? `No claims found matching status "${claimFilter}".` : 'No expense claims are available.'}
+                {claimFilter !== 'all' || claimSearch ? 'No claims found matching your search or filter.' : 'No expense claims are available.'}
               </p>
             ) : (
               <div className="space-y-4">
-                {filteredClaims.map((claim) => {
+                <div className="relative max-w-xs">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={claimSearch}
+                    onChange={(e) => setClaimSearch(e.target.value)}
+                    placeholder="Search claims by employee, category..."
+                    className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                  />
+                </div>
+                {paginatedClaims.map((claim) => {
                   const receipts = claim.receipts || [];
                   const isOwner = employeeId !== null && Number(claim.employee_id) === employeeId;
                   const reviewer = canReview(claim.employee_id) && claim.status === 'submitted';
@@ -581,6 +619,14 @@ export default function ExpensesView() {
                 })}
               </div>
             )}
+            <Pagination
+              currentPage={claimPage}
+              totalItems={filteredClaims.length}
+              pageSize={claimPageSize}
+              onPageChange={setClaimPage}
+              onPageSizeChange={setClaimPageSize}
+              itemLabel="claims"
+            />
           </Card>
 
           {data.unlinked_receipts.length > 0 && (
@@ -670,13 +716,23 @@ export default function ExpensesView() {
             )}
             {loading ? (
               <p className="py-8 text-center text-sm text-slate-500">Loading loan requests…</p>
-            ) : filteredLoans.length === 0 ? (
+            ) : paginatedLoans.length === 0 ? (
               <p className="py-8 text-center text-sm text-slate-500">
-                {loanFilter !== 'all' ? `No loan requests found matching status "${loanFilter}".` : 'No loan requests are available.'}
+                {loanFilter !== 'all' || loanSearch ? 'No loan requests found matching your search or filter.' : 'No loan requests are available.'}
               </p>
             ) : (
               <div className="space-y-3">
-                {filteredLoans.map((loan) => {
+                <div className="relative max-w-xs">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={loanSearch}
+                    onChange={(e) => setLoanSearch(e.target.value)}
+                    placeholder="Search loans by employee, purpose..."
+                    className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                  />
+                </div>
+                {paginatedLoans.map((loan) => {
                   const reviewer = canReview(loan.employee_id) && loan.status === 'submitted';
                   const busy = busyRecordId === loan.id;
 
@@ -771,6 +827,14 @@ export default function ExpensesView() {
                 })}
               </div>
             )}
+            <Pagination
+              currentPage={loanPage}
+              totalItems={filteredLoans.length}
+              pageSize={loanPageSize}
+              onPageChange={setLoanPage}
+              onPageSizeChange={setLoanPageSize}
+              itemLabel="loan requests"
+            />
           </Card>
         </div>
       )}

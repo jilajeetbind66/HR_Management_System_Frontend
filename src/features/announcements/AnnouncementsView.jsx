@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Building, Calendar, CheckCircle2, Eye, Plus, RefreshCw } from 'lucide-react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { Building, Calendar, CheckCircle2, Eye, Plus, RefreshCw, Search } from 'lucide-react';
 import Button from '../../components/common/Button';
 import Card from '../../components/common/Card';
 import Badge from '../../components/common/Badge';
 import Modal from '../../components/common/Modal';
+import Pagination from '../../components/common/Pagination';
 import { useAuth } from '../../context/AuthContext';
 import { useHRMS } from '../../context/HRMSContext';
 
@@ -100,6 +101,27 @@ export default function AnnouncementsView() {
     }
   };
 
+  const [announcementSearch, setAnnouncementSearch] = useState('');
+  const [announcementCategory, setAnnouncementCategory] = useState('all');
+  const [announcementPage, setAnnouncementPage] = useState(1);
+  const [announcementPageSize, setAnnouncementPageSize] = useState(10);
+
+  const filteredAnnouncements = useMemo(() => {
+    const q = announcementSearch.trim().toLowerCase();
+    return announcements.filter((a) => {
+      if (announcementCategory !== 'all' && a.category !== announcementCategory) return false;
+      if (!q) return true;
+      return `${a.title || ''} ${a.content || ''} ${a.published_by || ''}`.toLowerCase().includes(q);
+    });
+  }, [announcements, announcementSearch, announcementCategory]);
+
+  useEffect(() => { setAnnouncementPage(1); }, [announcementSearch, announcementCategory, announcementPageSize]);
+
+  const paginatedAnnouncements = useMemo(() => {
+    const start = (announcementPage - 1) * announcementPageSize;
+    return filteredAnnouncements.slice(start, start + announcementPageSize);
+  }, [filteredAnnouncements, announcementPage, announcementPageSize]);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
@@ -154,12 +176,40 @@ export default function AnnouncementsView() {
       )}
 
       <div className="space-y-4">
-        {announcements.length === 0 && (
+        {announcements.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3">
+            <div className="relative flex-1 min-w-[200px] max-w-xs">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={announcementSearch}
+                onChange={(e) => setAnnouncementSearch(e.target.value)}
+                placeholder="Search announcements..."
+                className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-slate-50/50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+              />
+            </div>
+            <select
+              value={announcementCategory}
+              onChange={(e) => setAnnouncementCategory(e.target.value)}
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500"
+            >
+              <option value="all">All Categories</option>
+              {[...new Set(announcements.map((a) => a.category).filter(Boolean))].map((cat) => (
+                <option key={cat} value={cat}>{cat}</option>
+              ))}
+            </select>
+          </div>
+        )}
+        {paginatedAnnouncements.length === 0 && (
           <Card>
-            <p className="py-6 text-center text-sm text-slate-500">No announcements are available for your branch.</p>
+            <p className="py-6 text-center text-sm text-slate-500">
+              {announcements.length === 0
+                ? 'No announcements are available for your branch.'
+                : 'No announcements match your current search or filter.'}
+            </p>
           </Card>
         )}
-        {announcements.map((announcement) => (
+        {paginatedAnnouncements.map((announcement) => (
           <Card
             key={announcement.id}
             title={announcement.title}
@@ -200,6 +250,18 @@ export default function AnnouncementsView() {
             )}
           </Card>
         ))}
+        {filteredAnnouncements.length > 0 && (
+          <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+            <Pagination
+              currentPage={announcementPage}
+              totalItems={filteredAnnouncements.length}
+              pageSize={announcementPageSize}
+              onPageChange={setAnnouncementPage}
+              onPageSizeChange={setAnnouncementPageSize}
+              itemLabel="announcements"
+            />
+          </div>
+        )}
       </div>
 
       <Modal

@@ -7,11 +7,13 @@ import {
   FileText,
   LoaderCircle,
   Printer,
+  Search,
   ShieldCheck,
   X,
 } from 'lucide-react';
 import Card from '../../components/common/Card';
 import CloudinaryUpload from '../../components/common/CloudinaryUpload';
+import Pagination from '../../components/common/Pagination';
 import { useAuth } from '../../context/AuthContext';
 import { useHRMS } from '../../context/HRMSContext';
 import api from '../../services/api';
@@ -190,33 +192,55 @@ export default function DocumentsView() {
     [employees, isBranchScoped, activeBranch]
   );
 
+  const [docSearch, setDocSearch] = useState('');
+  const [docPage, setDocPage] = useState(1);
+  const [docPageSize, setDocPageSize] = useState(10);
+  const [letterSearch, setLetterSearch] = useState('');
+  const [letterPage, setLetterPage] = useState(1);
+  const [letterPageSize, setLetterPageSize] = useState(10);
+
   const filteredEmployeeDocs = useMemo(() => {
-    if (!canManage) return employeeDocs;
-    if (!isBranchScoped) return employeeDocs;
+    const q = docSearch.trim().toLowerCase();
     return employeeDocs.filter((doc) => {
-      const emp = employees.find((e) => Number(e.id) === Number(doc.employee_id));
-      const bName = emp?.branch_name || doc.branch_name || '';
-      return (
-        bName === activeBranch ||
-        (activeBranch.includes('Prayagraj') && bName.includes('Prayagraj')) ||
-        (activeBranch.includes('Kaushambi') && bName.includes('Kaushambi'))
-      );
+      if (canManage && isBranchScoped) {
+        const emp = employees.find((e) => Number(e.id) === Number(doc.employee_id));
+        const bName = emp?.branch_name || doc.branch_name || '';
+        const matchesBranch = (
+          bName === activeBranch ||
+          (activeBranch.includes('Prayagraj') && bName.includes('Prayagraj')) ||
+          (activeBranch.includes('Kaushambi') && bName.includes('Kaushambi'))
+        );
+        if (!matchesBranch) return false;
+      }
+      if (!q) return true;
+      const empName = `${doc.first_name || ''} ${doc.last_name || ''} ${doc.employee_code || ''}`;
+      return `${empName} ${doc.document_type || ''} ${doc.original_filename || ''} ${doc.status || ''}`.toLowerCase().includes(q);
     });
-  }, [employeeDocs, employees, isBranchScoped, activeBranch, canManage]);
+  }, [employeeDocs, employees, isBranchScoped, activeBranch, canManage, docSearch]);
 
   const filteredLetters = useMemo(() => {
-    if (!canManage) return letters;
-    if (!isBranchScoped) return letters;
+    const q = letterSearch.trim().toLowerCase();
     return letters.filter((letter) => {
-      const emp = employees.find((e) => Number(e.id) === Number(letter.employee_id));
-      const bName = emp?.branch_name || letter.branch_name || letter.snapshot?.branch || '';
-      return (
-        bName === activeBranch ||
-        (activeBranch.includes('Prayagraj') && bName.includes('Prayagraj')) ||
-        (activeBranch.includes('Kaushambi') && bName.includes('Kaushambi'))
-      );
+      if (canManage && isBranchScoped) {
+        const emp = employees.find((e) => Number(e.id) === Number(letter.employee_id));
+        const bName = emp?.branch_name || letter.branch_name || letter.snapshot?.branch || '';
+        const matchesBranch = (
+          bName === activeBranch ||
+          (activeBranch.includes('Prayagraj') && bName.includes('Prayagraj')) ||
+          (activeBranch.includes('Kaushambi') && bName.includes('Kaushambi'))
+        );
+        if (!matchesBranch) return false;
+      }
+      if (!q) return true;
+      return `${letter.letter_number || ''} ${letter.letter_type || ''} ${letter.employee_name || ''} ${letter.first_name || ''} ${letter.last_name || ''}`.toLowerCase().includes(q);
     });
-  }, [letters, employees, isBranchScoped, activeBranch, canManage]);
+  }, [letters, employees, isBranchScoped, activeBranch, canManage, letterSearch]);
+
+  useEffect(() => { setDocPage(1); }, [docSearch, activeBranch, docPageSize]);
+  useEffect(() => { setLetterPage(1); }, [letterSearch, activeBranch, letterPageSize]);
+
+  const paginatedEmployeeDocs = filteredEmployeeDocs.slice((docPage - 1) * docPageSize, docPage * docPageSize);
+  const paginatedLetters = filteredLetters.slice((letterPage - 1) * letterPageSize, letterPage * letterPageSize);
   const selectedUploadEmployeeId = canManage ? selectedEmployeeId : String(currentUser?.employee_id || '');
   const today = todayIsoDate();
 
@@ -612,6 +636,18 @@ export default function DocumentsView() {
                 </p>
               )}
             </div>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="relative w-full max-w-xs">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={docSearch}
+                  onChange={(e) => setDocSearch(e.target.value)}
+                  placeholder="Search employee, document, status..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                />
+              </div>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-semibold uppercase text-slate-500">
@@ -625,7 +661,7 @@ export default function DocumentsView() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-700">
-                  {filteredEmployeeDocs.map((document) => (
+                  {paginatedEmployeeDocs.map((document) => (
                     <tr key={document.id} className="align-top hover:bg-slate-50">
                       <td className="px-4 py-3 font-semibold text-slate-900">
                         {[document.first_name, document.last_name].filter(Boolean).join(' ') || 'My document'}
@@ -704,6 +740,14 @@ export default function DocumentsView() {
                 </tbody>
               </table>
             </div>
+            <Pagination
+              currentPage={docPage}
+              totalItems={filteredEmployeeDocs.length}
+              pageSize={docPageSize}
+              onPageChange={setDocPage}
+              onPageSizeChange={setDocPageSize}
+              itemLabel="documents"
+            />
             {!canManage && currentUser?.role === 'hr_executive' && (
               <p className="mt-3 text-xs text-slate-500">HR Executive document access is limited to the linked employee record; verification is managed by HR Admin.</p>
             )}
@@ -759,23 +803,34 @@ export default function DocumentsView() {
           )}
 
           <Card title="HR Letter Drafts" subtitle="Print a reviewed draft or save it as a PDF from your browser">
+            <div className="mb-3 relative max-w-xs">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={letterSearch}
+                onChange={(e) => setLetterSearch(e.target.value)}
+                placeholder="Search letter number, type, employee..."
+                className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+              />
+            </div>
             {filteredLetters.length === 0 && !loading ? (
               <SectionMessage>{!canManage ? 'No HR letter drafts are available for you yet.' : (isBranchScoped ? `No HR letter drafts are available for ${activeBranch}.` : 'No HR letter drafts are available.')}</SectionMessage>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-semibold uppercase text-slate-500">
-                    <tr>
-                      <th scope="col" className="px-4 py-3">Reference</th>
-                      <th scope="col" className="px-4 py-3">Employee</th>
-                      <th scope="col" className="px-4 py-3">Letter type</th>
-                      <th scope="col" className="px-4 py-3">Created</th>
-                      <th scope="col" className="px-4 py-3">Status</th>
-                      <th scope="col" className="px-4 py-3 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-slate-700">
-                    {filteredLetters.map((letter) => (
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-semibold uppercase text-slate-500">
+                      <tr>
+                        <th scope="col" className="px-4 py-3">Reference</th>
+                        <th scope="col" className="px-4 py-3">Employee</th>
+                        <th scope="col" className="px-4 py-3">Letter type</th>
+                        <th scope="col" className="px-4 py-3">Created</th>
+                        <th scope="col" className="px-4 py-3">Status</th>
+                        <th scope="col" className="px-4 py-3 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-slate-700">
+                      {paginatedLetters.map((letter) => (
                       <tr key={letter.id}>
                         <td className="px-4 py-3 font-semibold text-slate-900">{letter.letter_number}</td>
                         <td className="px-4 py-3">
@@ -805,6 +860,15 @@ export default function DocumentsView() {
                   </tbody>
                 </table>
               </div>
+              <Pagination
+                currentPage={letterPage}
+                totalItems={filteredLetters.length}
+                pageSize={letterPageSize}
+                onPageChange={setLetterPage}
+                onPageSizeChange={setLetterPageSize}
+                itemLabel="letters"
+              />
+            </>
             )}
           </Card>
         </section>

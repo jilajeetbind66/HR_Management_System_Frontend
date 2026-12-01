@@ -6,6 +6,7 @@ import Card from '../../components/common/Card';
 import Button from '../../components/common/Button';
 import Badge from '../../components/common/Badge';
 import Modal from '../../components/common/Modal';
+import Pagination from '../../components/common/Pagination';
 import {
   UserPlus,
   Briefcase,
@@ -21,7 +22,8 @@ import {
   ShieldCheck,
   AlertCircle,
   Sparkles,
-  Check
+  Check,
+  Search
 } from 'lucide-react';
 
 function extractRecruitmentError(error, fallback) {
@@ -51,6 +53,9 @@ export default function RecruitmentView() {
   const canManageRecruitment = ['super_admin', 'hr_admin', 'recruiter'].includes(currentUser?.role);
 
   const [activeTab, setActiveTab] = useState('kanban'); // 'kanban' | 'signoffs' | 'jobs'
+  const [candSearch, setCandSearch] = useState('');
+  const [hiredPage, setHiredPage] = useState(1);
+  const [hiredPageSize, setHiredPageSize] = useState(9);
   const [convertFeedback, setConvertFeedback] = useState(null);
   const [workflowError, setWorkflowError] = useState('');
   const [showJobModal, setShowJobModal] = useState(false);
@@ -564,9 +569,23 @@ export default function RecruitmentView() {
 
       {/* TAB 1: KANBAN BOARD */}
       {activeTab === 'kanban' && (
-        <div className="flex lg:grid lg:grid-cols-6 gap-4 overflow-x-auto pb-4 snap-x">
+        <div className="space-y-3">
+          <div className="relative max-w-xs">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={candSearch}
+              onChange={(e) => setCandSearch(e.target.value)}
+              placeholder="Search candidates by name, role..."
+              className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+            />
+          </div>
+          <div className="flex lg:grid lg:grid-cols-6 gap-4 overflow-x-auto pb-4 snap-x">
           {stages.map((stage) => {
-            const stageCandidates = candidates.filter((c) => c.stage === stage);
+            const q = candSearch.trim().toLowerCase();
+            const stageCandidates = candidates.filter((c) => (
+              c.stage === stage && (!q || `${c.name || ''} ${c.job_title || ''} ${c.department || ''} ${c.email || ''}`.toLowerCase().includes(q))
+            ));
             const isRejectedCol = stage === 'Rejected';
             const isOfferedCol = stage === 'Offered';
             const isHiredCol = stage === 'Hired';
@@ -740,6 +759,7 @@ export default function RecruitmentView() {
               </div>
             );
           })}
+          </div>
         </div>
       )}
 
@@ -876,8 +896,11 @@ export default function RecruitmentView() {
             </div>
 
             {hiredCandidates.length > 0 ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {hiredCandidates.map((cand) => (
+              <>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {hiredCandidates
+                    .slice((hiredPage - 1) * hiredPageSize, hiredPage * hiredPageSize)
+                    .map((cand) => (
                   <div
                     key={cand.id}
                     className="bg-white rounded-xl p-4 border border-slate-200 shadow-xs flex flex-col justify-between space-y-3"
@@ -916,6 +939,18 @@ export default function RecruitmentView() {
                   </div>
                 ))}
               </div>
+              <div className="mt-4 rounded-xl border border-slate-200 bg-white overflow-hidden">
+                <Pagination
+                  currentPage={hiredPage}
+                  totalItems={hiredCandidates.length}
+                  pageSize={hiredPageSize}
+                  onPageChange={setHiredPage}
+                  onPageSizeChange={setHiredPageSize}
+                  pageSizeOptions={[9, 18, 36]}
+                  itemLabel="hired employees"
+                />
+              </div>
+              </>
             ) : (
               <div className="bg-white rounded-xl p-6 border border-slate-200 text-center">
                 <p className="text-xs text-slate-400 italic">No candidates converted to employees yet in this cycle.</p>
