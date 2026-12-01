@@ -3,6 +3,7 @@ import { useHRMS } from '../../context/HRMSContext';
 import Card from '../../components/common/Card';
 import Badge from '../../components/common/Badge';
 import Button from '../../components/common/Button';
+import Pagination from '../../components/common/Pagination';
 import UserAccessManagement from './UserAccessManagement';
 import { useAuth } from '../../context/AuthContext';
 import { initialBranches } from '../../data/mockData';
@@ -62,6 +63,8 @@ export default function PlatformView() {
   const [auditMeta, setAuditMeta] = useState({ total: auditLogs.length, modules: [] });
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditError, setAuditError] = useState('');
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditPageSize, setAuditPageSize] = useState(15);
 
   // Sequences state
   const [sequences, setSequences] = useState([]);
@@ -125,6 +128,15 @@ export default function PlatformView() {
       return logBranch === activeBranch;
     });
   }, [auditLogs, activeBranch, getLogBranch]);
+
+  useEffect(() => {
+    setAuditPage(1);
+  }, [auditSearch, auditModule, activeBranch, auditPageSize]);
+
+  const paginatedAuditLogs = useMemo(() => {
+    const start = (auditPage - 1) * auditPageSize;
+    return filteredAuditLogs.slice(start, start + auditPageSize);
+  }, [filteredAuditLogs, auditPage, auditPageSize]);
 
   useEffect(() => {
     if (activeTab === 'audit') {
@@ -261,7 +273,7 @@ export default function PlatformView() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
-                {filteredAuditLogs.map(log => {
+                {paginatedAuditLogs.map(log => {
                   const logBranch = getLogBranch(log);
                   return (
                     <tr key={log.id} className="hover:bg-slate-50 font-mono text-[11px]">
@@ -296,6 +308,15 @@ export default function PlatformView() {
               </tbody>
             </table>
           </div>
+          <Pagination
+            currentPage={auditPage}
+            totalItems={filteredAuditLogs.length}
+            pageSize={auditPageSize}
+            onPageChange={setAuditPage}
+            onPageSizeChange={setAuditPageSize}
+            pageSizeOptions={[15, 30, 50]}
+            itemLabel="audit logs"
+          />
         </Card>
       )}
 

@@ -7,6 +7,7 @@ import Badge from '../../components/common/Badge';
 import Modal from '../../components/common/Modal';
 import StatCard from '../../components/common/StatCard';
 import CloudinaryUpload from '../../components/common/CloudinaryUpload';
+import Pagination from '../../components/common/Pagination';
 import api from '../../services/api';
 import {
   FolderGit2,
@@ -280,6 +281,18 @@ export default function ProjectsView() {
     const matchesType = projectTypeFilter === 'all' || p.project_type === projectTypeFilter;
     return matchesSearch && matchesStatus && matchesType;
   });
+
+  const [projectPage, setProjectPage] = useState(1);
+  const [projectPageSize, setProjectPageSize] = useState(10);
+
+  useEffect(() => {
+    setProjectPage(1);
+  }, [searchTerm, statusFilter, projectTypeFilter, activeBranch, activeTab, projectPageSize]);
+
+  const paginatedProjects = filteredProjects.slice(
+    (projectPage - 1) * projectPageSize,
+    projectPage * projectPageSize
+  );
 
   // Calculate high-level stats
   const totalProjects = branchProjects.length;
@@ -620,13 +633,13 @@ export default function ProjectsView() {
 
           {/* Project Cards */}
           <div className="space-y-4">
-            {filteredProjects.length === 0 ? (
+            {paginatedProjects.length === 0 ? (
               <div role="status" className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
                 {projects.length === 0
                   ? 'No projects have been assigned yet.'
                   : 'No projects match your current search and status filters.'}
               </div>
-            ) : filteredProjects.map((project) => {
+            ) : paginatedProjects.map((project) => {
               const isOverdue = Boolean(project.is_overdue || project.status === 'overdue');
               const isUnderReview = project.status === 'under_review' || project.assignment_status === 'under_review';
               const isCompleted = project.status === 'completed';
@@ -871,13 +884,16 @@ export default function ProjectsView() {
                           )}
                         </div>
                         {project.appreciation_rating && (
-                          <div className="flex items-center gap-0.5 text-amber-500" title={`${project.appreciation_rating}/5 Stars`}>
-                            {[1, 2, 3, 4, 5].map((star) => (
-                              <Star
-                                key={star}
-                                className={`h-3.5 w-3.5 ${star <= Number(project.appreciation_rating) ? 'fill-amber-400 text-amber-500' : 'text-slate-300'}`}
-                              />
-                            ))}
+                          <div className="flex items-center gap-1 text-amber-500" title={`${project.appreciation_rating}/5 Stars`}>
+                            <div className="flex items-center gap-0.5">
+                              {[1, 2, 3, 4, 5].map((star) => (
+                                <Star
+                                  key={star}
+                                  className={`h-3.5 w-3.5 ${star <= Number(project.appreciation_rating) ? 'fill-amber-400 text-amber-500' : 'text-slate-300'}`}
+                                />
+                              ))}
+                            </div>
+                            <span className="text-[11px] font-bold text-amber-800">{project.appreciation_rating}/5</span>
                           </div>
                         )}
                       </div>
@@ -1067,6 +1083,18 @@ export default function ProjectsView() {
               );
             })}
           </div>
+          {filteredProjects.length > 0 && (
+            <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+              <Pagination
+                currentPage={projectPage}
+                totalItems={filteredProjects.length}
+                pageSize={projectPageSize}
+                onPageChange={setProjectPage}
+                onPageSizeChange={setProjectPageSize}
+                itemLabel="projects"
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -1915,7 +1943,9 @@ export default function ProjectsView() {
                         <Star className={`h-4 w-4 ${star <= appreciationRating ? 'fill-amber-400' : ''}`} />
                       </button>
                     ))}
-                    <span className="ml-1 text-[11px] font-bold text-slate-600">{appreciationRating}/5</span>
+                    <span className="ml-1 text-[11px] font-bold text-amber-800">
+                      {appreciationRating}/5 Selected <span className="font-normal text-slate-500">(Click any star to change)</span>
+                    </span>
                   </div>
                 </div>
 

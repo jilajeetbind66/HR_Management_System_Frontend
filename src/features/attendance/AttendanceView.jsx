@@ -6,6 +6,7 @@ import Button from '../../components/common/Button';
 import Badge from '../../components/common/Badge';
 import Modal from '../../components/common/Modal';
 import StatCard from '../../components/common/StatCard';
+import Pagination from '../../components/common/Pagination';
 import api from '../../services/api';
 import { getIndiaDateString } from '../../utils/date';
 import { getCurrentPositionAsync } from '../../utils/geolocation';
@@ -25,6 +26,7 @@ import {
   ShieldAlert,
   Sparkles,
   Filter,
+  Search,
 } from 'lucide-react';
 
 const parseTimeToMinutes = (timeStr) => {
@@ -189,6 +191,14 @@ export default function AttendanceView() {
     return window.location.hash === '#regularization' ? 'regularization' : 'punches';
   });
 
+  // Daily Punch Ledger Filters & Pagination
+  const [punchSearch, setPunchSearch] = useState('');
+  const [punchDateFilter, setPunchDateFilter] = useState('all'); // 'all' | 'today' | '7d' | 'month' | 'custom'
+  const [punchCustomDate, setPunchCustomDate] = useState('');
+  const [punchStatusFilter, setPunchStatusFilter] = useState('all');
+  const [punchPage, setPunchPage] = useState(1);
+  const [punchPageSize, setPunchPageSize] = useState(10);
+
   useEffect(() => {
     const handleHash = () => {
       if (window.location.hash === '#regularization') {
@@ -266,6 +276,96 @@ export default function AttendanceView() {
   }, []);
 
   const today = getIndiaDateString();
+
+  // Compute filtered Daily Punch Ledger rows + summary stats + pagination
+  const punchFilteredRows = useMemo(() => {
+    const q = punchSearch.trim().toLowerCase();
+    const sevenDaysAgo = (() => {
+      const d = new Date(today);
+      d.setDate(d.getDate() - 6);
+      return d.toISOString().slice(0, 10);
+    })();
+    const monthPrefix = today.slice(0, 7);
+
+    return filteredAttendance.filter((att) => {
+      const employeeId = Number(att.employee_id);
+      const emp = employees.find((e) => Number(e.id) === employeeId);
+      const isCurrentEmployee = employeeId === Number(currentUser?.employee_id);
+      const employeeName = emp
+        ? `${emp.first_name} ${emp.last_name}`
+        : isCurrentEmployee
+          ? (currentUser?.name || `${currentUser?.first_name || ''} ${currentUser?.last_name || ''}`.trim())
+          : [att.first_name, att.last_name].filter(Boolean).join(' ') || att.employee_code || '';
+      const empCode = emp?.employee_code || att.employee_code || '';
+      const empDesig = emp?.designation || '';
+
+      if (q) {
+        const haystack = `${employeeName} ${empCode} ${empDesig} ${att.location || ''}`.toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+
+      if (punchDateFilter === 'today' && att.date !== today) return false;
+      if (punchDateFilter === '7d' && att.date < sevenDaysAgo) return false;
+      if (punchDateFilter === 'month' && !String(att.date || '').startsWith(monthPrefix)) return false;
+      if (punchDateFilter === 'custom' && punchCustomDate && att.date !== punchCustomDate) return false;
+
+      if (punchStatusFilter !== 'all') {
+        const isOnLeave = att.status === 'On Leave';
+        const isMissingOut = att.date < today && Boolean(att.punch_in) && !att.punch_out && !isOnLeave;
+        const isWorking = !isOnLeave && Boolean(att.punch_in) && !att.punch_out && att.date >= today;
+        const empRole = emp?.role || att.role || 'employee';
+        const isLate = att.punch_in ? getLateArrivalInfo(att.punch_in, shiftSettings, empRole).isLate : false;
+
+        if (punchStatusFilter === 'Late' && !isLate) return false;
+        else if (punchStatusFilter === 'Missing Punch Out' && !isMissingOut) return false;
+        else if (punchStatusFilter === 'In Progress' && !isWorking) return false;
+        else if (['Present', 'Half Day', 'Short Hours', 'On Leave'].includes(punchStatusFilter) && att.status !== punchStatusFilter) return false;
+      }
+
+      return true;
+    });
+  }, [filteredAttendance, employees, currentUser, punchSearch, punchDateFilter, punchCustomDate, punchStatusFilter, today, shiftSettings]);
+
+  const punchSummary = useMemo(() => {
+    let present = 0;
+    let late = 0;
+    let halfOrShort = 0;
+    let onLeave = 0;
+    let missingOrWorking = 0;
+
+    punchFilteredRows.forEach((att) => {
+      const emp = employees.find((e) => Number(e.id) === Number(att.employee_id));
+      const empRole = emp?.role || att.role || 'employee';
+      const isOnLeave = att.status === 'On Leave';
+      if (isOnLeave) {
+        onLeave++;
+        return;
+      }
+      if (att.punch_in && getLateArrivalInfo(att.punch_in, shiftSettings, empRole).isLate) {
+        late++;
+      }
+      if (att.punch_in && !att.punch_out) {
+        missingOrWorking++;
+      }
+      if (att.status === 'Half Day' || att.status === 'Short Hours') {
+        halfOrShort++;
+      } else if (att.status === 'Present') {
+        present++;
+      }
+    });
+
+    return { present, late, halfOrShort, onLeave, missingOrWorking };
+  }, [punchFilteredRows, employees, shiftSettings]);
+
+  const paginatedPunchRows = useMemo(() => {
+    const start = (punchPage - 1) * punchPageSize;
+    return punchFilteredRows.slice(start, start + punchPageSize);
+  }, [punchFilteredRows, punchPage, punchPageSize]);
+
+  useEffect(() => {
+    setPunchPage(1);
+  }, [punchSearch, punchDateFilter, punchCustomDate, punchStatusFilter, activeBranch, punchPageSize]);
+
   const hasEmployeeProfile = Boolean(currentUser?.employee_id);
   const myPunch = hasEmployeeProfile
     ? attendance.find(a => Number(a.employee_id) === Number(currentUser.employee_id) && a.date === today)
@@ -863,6 +963,90 @@ export default function AttendanceView() {
       {/* TAB 1: PUNCHES */}
       {activeTab === 'punches' && (
         <Card bodyClassName="p-0">
+          {/* Search, Date & Status Filter Toolbar + Quick Summary Pills */}
+          <div className="p-4 border-b border-slate-200 bg-slate-50/50 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
+                <div className="relative flex-1 max-w-xs">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={punchSearch}
+                    onChange={(e) => setPunchSearch(e.target.value)}
+                    placeholder="Search employee, code, branch..."
+                    className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                  />
+                </div>
+
+                <select
+                  value={punchDateFilter}
+                  onChange={(e) => setPunchDateFilter(e.target.value)}
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                >
+                  <option value="all">All Dates</option>
+                  <option value="today">Today ({today})</option>
+                  <option value="7d">Last 7 Days</option>
+                  <option value="month">This Month</option>
+                  <option value="custom">Specific Date</option>
+                </select>
+
+                {punchDateFilter === 'custom' && (
+                  <input
+                    type="date"
+                    value={punchCustomDate}
+                    onChange={(e) => setPunchCustomDate(e.target.value)}
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                  />
+                )}
+
+                <select
+                  value={punchStatusFilter}
+                  onChange={(e) => setPunchStatusFilter(e.target.value)}
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="Present">Present</option>
+                  <option value="Late">Late Arrivals</option>
+                  <option value="Half Day">Half Day</option>
+                  <option value="Short Hours">Short Hours</option>
+                  <option value="On Leave">On Leave</option>
+                  <option value="Missing Punch Out">Missing Punch Out</option>
+                  <option value="In Progress">In Progress</option>
+                </select>
+
+                {(punchSearch || punchDateFilter !== 'all' || punchStatusFilter !== 'all') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPunchSearch('');
+                      setPunchDateFilter('all');
+                      setPunchCustomDate('');
+                      setPunchStatusFilter('all');
+                    }}
+                    className="text-[11px] font-semibold text-teal-700 hover:underline px-1.5"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 font-semibold text-emerald-700">
+                  Present: {punchSummary.present}
+                </span>
+                <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 font-semibold text-amber-700">
+                  Late: {punchSummary.late}
+                </span>
+                <span className="rounded-full bg-orange-50 border border-orange-200 px-2.5 py-0.5 font-semibold text-orange-700">
+                  Half / Short: {punchSummary.halfOrShort}
+                </span>
+                <span className="rounded-full bg-purple-50 border border-purple-200 px-2.5 py-0.5 font-semibold text-purple-700">
+                  On Leave: {punchSummary.onLeave}
+                </span>
+              </div>
+            </div>
+          </div>
+
           <div className="overflow-x-auto">
             <table className="w-full min-w-[650px] text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-semibold text-[10px]">
@@ -878,15 +1062,17 @@ export default function AttendanceView() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
-                {filteredAttendance.length === 0 ? (
+                {paginatedPunchRows.length === 0 ? (
                   <tr>
                     <td colSpan={8} role="status" className="px-5 py-8 text-center text-slate-500">
-                      {isBranchScoped
-                        ? `No attendance records found for ${activeBranch}.`
-                        : 'No attendance records are available for your team.'}
+                      {punchFilteredRows.length === 0 && filteredAttendance.length > 0
+                        ? 'No attendance records match your current search or filters.'
+                        : isBranchScoped
+                          ? `No attendance records found for ${activeBranch}.`
+                          : 'No attendance records are available for your team.'}
                     </td>
                   </tr>
-                ) : filteredAttendance.map(att => {
+                ) : paginatedPunchRows.map(att => {
                   const employeeId = Number(att.employee_id);
                   const emp = employees.find(e => Number(e.id) === employeeId);
                   const isCurrentEmployee = employeeId === Number(currentUser.employee_id);
@@ -897,8 +1083,9 @@ export default function AttendanceView() {
                       : [att.first_name, att.last_name].filter(Boolean).join(' ') || (att.employee_code ? `${att.employee_code}` : `EMP-${att.employee_id}`);
                   const employeeInfo = emp?.designation || (isCurrentEmployee ? currentUser.employee_code : '');
 
+                  const isOnLeave = att.status === 'On Leave';
                   const isPastDate = att.date < today;
-                  const isMissingPunchOut = isPastDate && !att.punch_out;
+                  const isMissingPunchOut = isPastDate && Boolean(att.punch_in) && !att.punch_out && !isOnLeave;
                   const regReq = regularizationRequests.find((r) => (
                     Number(r.employee_id) === employeeId && r.date === att.date
                   ));
@@ -911,7 +1098,9 @@ export default function AttendanceView() {
                       </td>
                       <td className="px-4 py-3 font-medium text-slate-800">{att.date}</td>
                       <td className="px-4 py-3">
-                        {(() => {
+                        {!att.punch_in ? (
+                          <span className="text-slate-400">—</span>
+                        ) : (() => {
                           const empRole = emp?.role || att.role || 'employee';
                           const lateInfo = getLateArrivalInfo(att.punch_in, shiftSettings, empRole);
                           return (
@@ -935,6 +1124,8 @@ export default function AttendanceView() {
                       <td className="px-4 py-3">
                         {att.punch_out ? (
                           <span className="font-semibold text-slate-700">{att.punch_out}</span>
+                        ) : isOnLeave || !att.punch_in ? (
+                          <span className="text-slate-400">—</span>
                         ) : isMissingPunchOut ? (
                           <div className="flex flex-col items-start gap-0.5">
                             <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700 border border-amber-200">
@@ -952,10 +1143,12 @@ export default function AttendanceView() {
                         )}
                       </td>
                       <td className="px-4 py-3 font-medium">
-                        {att.punch_out ? (
+                        {isOnLeave || (!att.punch_in && !att.punch_out) ? (
+                          <span className="text-slate-400">—</span>
+                        ) : att.punch_out ? (
                           (() => {
                             const workedMins = getWorkedMinutes(att.work_hours, att.punch_in, att.punch_out);
-                            const dutyMins = getShiftDutyMinutes(shiftSettings, emp?.role);
+                            const dutyMins = getShiftDutyMinutes(shiftSettings, emp?.role || att.role);
                             const extraMins = workedMins - dutyMins;
                             return (
                               <div className="flex flex-col gap-0.5">
@@ -1042,6 +1235,14 @@ export default function AttendanceView() {
               </tbody>
             </table>
           </div>
+          <Pagination
+            currentPage={punchPage}
+            totalItems={punchFilteredRows.length}
+            pageSize={punchPageSize}
+            onPageChange={setPunchPage}
+            onPageSizeChange={setPunchPageSize}
+            itemLabel="attendance records"
+          />
         </Card>
       )}
 
@@ -1604,14 +1805,34 @@ export default function AttendanceView() {
                           <label className="block font-semibold text-slate-700 mb-1">Staff Shift End Time:</label>
                           <input
                             type="text"
-                            value={shiftSettings.staff_end_time || '07:00 PM'}
-                            placeholder="e.g. 07:00 PM"
+                            value={shiftSettings.staff_end_time || '05:00 PM'}
+                            placeholder="e.g. 05:00 PM"
                             onChange={(e) => setShiftSettings((p) => ({ ...p, staff_end_time: e.target.value }))}
                             className="w-full rounded-lg border border-slate-200 p-2 font-medium text-slate-800 bg-white"
                           />
                           <span className="text-[10px] text-slate-400 mt-0.5 block">Working Window</span>
                         </div>
                       </div>
+
+                      {(() => {
+                        const sStart = parseTimeToMinutes(shiftSettings.staff_start_time || '10:00 AM');
+                        const sEnd = parseTimeToMinutes(shiftSettings.staff_end_time || '05:00 PM');
+                        if (sStart === null || sEnd === null) return null;
+                        const sMins = sEnd > sStart ? sEnd - sStart : (24 * 60 - sStart) + sEnd;
+                        const sHrs = Number((sMins / 60).toFixed(2));
+                        const sFull = Math.max(1, Number((sHrs - 0.5).toFixed(2)));
+                        const sHalf = Number((sHrs / 2).toFixed(2));
+                        return (
+                          <div className="rounded-xl border border-indigo-200 bg-white/90 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="font-bold text-indigo-950">
+                              Staff Duty Duration: <span className="text-indigo-700">{Math.floor(sMins / 60)}h {String(sMins % 60).padStart(2, '0')}m</span>
+                            </span>
+                            <span className="text-[11px] text-indigo-800 font-medium">
+                              Present: ≥ {sFull}h · Half Day: {sHalf}h – {sFull}h · Extra Badge: &gt; {sHrs}h
+                            </span>
+                          </div>
+                        );
+                      })()}
 
                       <div className="bg-amber-50/70 p-3.5 rounded-xl border border-amber-200/80">
                         <div className="flex items-center gap-1.5 font-bold text-amber-900 mb-1">

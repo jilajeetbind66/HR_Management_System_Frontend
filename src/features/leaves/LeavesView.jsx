@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useHRMS } from '../../context/HRMSContext';
 import Card from '../../components/common/Card';
@@ -6,6 +6,7 @@ import Button from '../../components/common/Button';
 import Badge from '../../components/common/Badge';
 import Modal from '../../components/common/Modal';
 import StatCard from '../../components/common/StatCard';
+import Pagination from '../../components/common/Pagination';
 import api from '../../services/api';
 import { canReviewLeave } from '../../utils/leaveApproval';
 import {
@@ -107,6 +108,18 @@ export default function LeavesView() {
     }
     return true;
   });
+
+  const [leavePage, setLeavePage] = useState(1);
+  const [leavePageSize, setLeavePageSize] = useState(10);
+
+  useEffect(() => {
+    setLeavePage(1);
+  }, [activeTab, statusFilter, employeeFilter, dateFromFilter, dateToFilter, activeBranch, leavePageSize]);
+
+  const paginatedLeaves = useMemo(() => {
+    const start = (leavePage - 1) * leavePageSize;
+    return displayedLeaves.slice(start, start + leavePageSize);
+  }, [displayedLeaves, leavePage, leavePageSize]);
 
   const branchScopedRequests = isBranchScoped
     ? leaveRequests.filter((r) => {
@@ -490,7 +503,7 @@ export default function LeavesView() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
-                {displayedLeaves.length === 0 ? (
+                {paginatedLeaves.length === 0 ? (
                   <tr>
                     <td
                       colSpan={(canApprove || currentUser.employee_id) ? 9 : 8}
@@ -504,7 +517,7 @@ export default function LeavesView() {
                           : 'No leave applications are recorded for you.'}
                     </td>
                   </tr>
-                ) : displayedLeaves.map(req => (
+                ) : paginatedLeaves.map(req => (
                   <tr key={req.id} className="hover:bg-slate-50">
                     <td className="px-5 py-3 font-semibold text-slate-900">{req.employee_name}</td>
                     <td className="px-4 py-3 font-medium text-teal-700">{req.leave_type}</td>
@@ -581,6 +594,14 @@ export default function LeavesView() {
               </tbody>
             </table>
           </div>
+          <Pagination
+            currentPage={leavePage}
+            totalItems={displayedLeaves.length}
+            pageSize={leavePageSize}
+            onPageChange={setLeavePage}
+            onPageSizeChange={setLeavePageSize}
+            itemLabel="leave requests"
+          />
         </Card>
         </>
       )}

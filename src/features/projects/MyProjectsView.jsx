@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useHRMS } from '../../context/HRMSContext';
 import Button from '../../components/common/Button';
 import Modal from '../../components/common/Modal';
+import Pagination from '../../components/common/Pagination';
 import { Award, Calendar, Search, Send, Sliders, Star } from 'lucide-react';
 import { calculateProjectWorkingDays } from './ProjectsView';
 
@@ -41,14 +42,27 @@ export default function MyProjectsView() {
   const [deliverableLink, setDeliverableLink] = useState('');
   const [actionError, setActionError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [myProjectPage, setMyProjectPage] = useState(1);
+  const [myProjectPageSize, setMyProjectPageSize] = useState(6);
   const normalizedSearch = searchTerm.trim().toLowerCase();
   const projects = useMemo(() => myProjects
     .filter((project) => Number(project.assigned_employee_id) === Number(currentUser.employee_id))
+    .filter((project) => statusFilter === 'all' || project.status === statusFilter)
     .filter((project) => (
       !normalizedSearch
       || project.name?.toLowerCase().includes(normalizedSearch)
       || project.project_code?.toLowerCase().includes(normalizedSearch)
-    )), [currentUser.employee_id, myProjects, normalizedSearch]);
+    )), [currentUser.employee_id, myProjects, normalizedSearch, statusFilter]);
+
+  useEffect(() => {
+    setMyProjectPage(1);
+  }, [normalizedSearch, statusFilter, myProjectPageSize]);
+
+  const paginatedMyProjects = useMemo(() => {
+    const start = (myProjectPage - 1) * myProjectPageSize;
+    return projects.slice(start, start + myProjectPageSize);
+  }, [projects, myProjectPage, myProjectPageSize]);
 
   const openAction = (project, nextAction) => {
     setSelectedProject(project);
@@ -112,21 +126,35 @@ export default function MyProjectsView() {
         </p>
       </header>
 
-      <label className="relative block max-w-lg">
-        <span className="sr-only">Search my projects</span>
-        <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-        <input
-          type="search"
-          value={searchTerm}
-          onChange={(event) => setSearchTerm(event.target.value)}
-          placeholder="Search my projects"
-          className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-800 shadow-sm outline-none focus:border-teal-400 focus:ring-2 focus:ring-teal-100"
-        />
-      </label>
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="relative block flex-1 min-w-[240px] max-w-lg">
+          <span className="sr-only">Search my projects</span>
+          <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input
+            type="search"
+            value={searchTerm}
+            onChange={(event) => setSearchTerm(event.target.value)}
+            placeholder="Search my projects"
+            className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-800 shadow-sm outline-none focus:border-teal-400 focus:ring-2 focus:ring-teal-100"
+          />
+        </label>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 shadow-sm outline-none focus:border-teal-400 focus:ring-2 focus:ring-teal-100"
+        >
+          <option value="all">All Statuses</option>
+          <option value="in_progress">In Progress</option>
+          <option value="under_review">Under Review</option>
+          <option value="overdue">Overdue</option>
+          <option value="completed">Completed</option>
+        </select>
+      </div>
 
-      {projects.length ? (
-        <div className="grid gap-4 lg:grid-cols-2">
-          {projects.map((project) => {
+      {paginatedMyProjects.length ? (
+        <>
+          <div className="grid gap-4 lg:grid-cols-2">
+            {paginatedMyProjects.map((project) => {
             const hasPendingExtension = project.extensions?.some((extension) => extension.status === 'pending');
             const extensionCounts = (project.extensions || []).reduce((counts, extension) => {
               counts[extension.status] = (counts[extension.status] || 0) + 1;
@@ -297,13 +325,16 @@ export default function MyProjectsView() {
                       )}
                     </div>
                     {project.appreciation_rating && (
-                      <div className="flex items-center gap-0.5" title={`${project.appreciation_rating}/5 Stars`}>
-                        {[1, 2, 3, 4, 5].map((star) => (
-                          <Star
-                            key={star}
-                            className={`h-3.5 w-3.5 ${star <= Number(project.appreciation_rating) ? 'fill-amber-400 text-amber-500' : 'text-slate-300'}`}
-                          />
-                        ))}
+                      <div className="flex items-center gap-1" title={`${project.appreciation_rating}/5 Stars`}>
+                        <div className="flex items-center gap-0.5">
+                          {[1, 2, 3, 4, 5].map((star) => (
+                            <Star
+                              key={star}
+                              className={`h-3.5 w-3.5 ${star <= Number(project.appreciation_rating) ? 'fill-amber-400 text-amber-500' : 'text-slate-300'}`}
+                            />
+                          ))}
+                        </div>
+                        <span className="text-[11px] font-bold text-amber-800">{project.appreciation_rating}/5</span>
                       </div>
                     )}
                   </div>
@@ -344,7 +375,19 @@ export default function MyProjectsView() {
             </article>
             );
           })}
-        </div>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+            <Pagination
+              currentPage={myProjectPage}
+              totalItems={projects.length}
+              pageSize={myProjectPageSize}
+              onPageChange={setMyProjectPage}
+              onPageSizeChange={setMyProjectPageSize}
+              pageSizeOptions={[6, 12, 24]}
+              itemLabel="projects"
+            />
+          </div>
+        </>
       ) : (
         <div className="rounded-xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
           <h2 className="text-sm font-semibold text-slate-800">
